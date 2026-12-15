@@ -5,6 +5,8 @@ import { assertOk } from "./util";
 
 export type UnifiWan = {
   name: string;
+  /** The controller's WAN number: 1 for "WAN", 2 for "WAN2", … — what UniFi's own UI calls WAN1/WAN2/WAN3. */
+  wanNumber?: number;
   ispName?: string;
   /** Configured plan speed, in Mbps — this is what the WAN is set up for, not a live measurement. */
   downMbps?: number;
@@ -19,6 +21,11 @@ export type UnifiWan = {
   active?: boolean;
   /** This WAN's share of load-balanced traffic (0–100), among the active load-balanced WANs. */
   loadSharePercent?: number;
+  /**
+   * Set when this WAN is a backup carrying traffic because the WAN(s) it
+   * backs up are down: the ISP names of those WANs.
+   */
+  failoverFor?: string[];
   /**
    * Whether this WAN can actually reach the internet right now — not just
    * whether its port has link. Undefined when there isn't enough data.
@@ -73,7 +80,7 @@ async function login(base: string, username: string, password: string, insecure?
   return { cookie, prefix };
 }
 
-type RawWan = UnifiWan & { networkgroup?: string };
+type RawWan = UnifiWan & { networkgroup?: string; failoverPriority?: number };
 
 /** Best-effort — this v2 API is only on newer UniFi OS controllers. Returns [] if unsupported. */
 async function fetchWanProviders(
@@ -103,6 +110,7 @@ async function fetchWanProviders(
         configuration?: {
           name?: string;
           wan_networkgroup?: string;
+          wan_failover_priority?: number;
           wan_provider_capabilities?: { download_kilobits_per_second?: number; upload_kilobits_per_second?: number };
         };
         details?: { service_provider?: { name?: string } };
@@ -126,12 +134,20 @@ async function fetchWanProviders(
         downMbps: downKbps ? Math.round(downKbps / 1000) : undefined,
         upMbps: upKbps ? Math.round(upKbps / 1000) : undefined,
         networkgroup: e?.configuration?.wan_networkgroup,
+        failoverPriority:
+          typeof e?.configuration?.wan_failover_priority === "number" ? e.configuration.wan_failover_priority : undefined,
       });
     }
     return wans;
   } catch {
     return [];
   }
+}
+
+/** "WAN" → 1, "WAN2" → 2, … */
+function wanNumber(networkgroup: string | undefined): number | undefined {
+  const m = networkgroup?.match(/^WAN(\d*)$/i);
+  return m ? (m[1] ? Number(m[1]) : 1) : undefined;
 }
 
 type LoadBalancing = { distributed: boolean; byGroup: Record<string, { distributed: boolean; weight?: number }> };
@@ -394,7 +410,7 @@ export async function fetchUnifiData(
   ]);
   const uplinkGroup = activeWanGroup(gateway.byGroup, gateway.uplink, wan?.wan_ip);
   const nowS = Date.now() / 1000;
-  const classified = rawWans.map(({ name, ispName, downMbps, upMbps, networkgroup }) => {
+  const classified = rawWans.map(({ name, ispName, downMbps, upMbps, networkgroup, failoverPriority }) => {
     const gw = networkgroup ? gateway.byGroup[networkgroup] : undefined;
     const monitors = networkgroup ? monitorsByGroup[networkgroup] : undefined;
     const latencyMs = gw?.latencyMs ?? monitors?.latencyMs;
@@ -405,10 +421,12 @@ export async function fetchUnifiData(
         : undefined;
     const status = classifyWan(gw, monitors, latencyMs, speedTest);
     const lb = loadBalancing?.distributed && networkgroup ? loadBalancing.byGroup[networkgroup] : undefined;
+    const inPool = !!lb?.distributed;
     // In the load-balancing pool and able to carry traffic.
-    const balancing = !!lb?.distributed && status.health !== "offline";
+    const balancing = inPool && status.health !== "offline";
     const wan: UnifiWan = {
       name,
+      wanNumber: wanNumber(networkgroup),
       ispName,
       downMbps,
       upMbps,
@@ -417,15 +435,42 @@ export async function fetchUnifiData(
       latencyMs: status.health === "offline" ? undefined : latencyMs,
       ...status,
     };
-    return { wan, balancingWeight: balancing ? lb?.weight : undefined };
+    return { wan, inPool, failoverPriority, balancingWeight: balancing ? lb?.weight : undefined };
   });
 
   // Share of traffic among the load-balanced WANs that are up right now, so
   // a pool member dropping out shows the others picking up its share.
   const totalWeight = classified.reduce((sum, c) => sum + (c.balancingWeight ?? 0), 0);
-  const wans: UnifiWan[] = classified.map(({ wan, balancingWeight }) =>
-    balancingWeight && totalWeight > 0 ? { ...wan, loadSharePercent: Math.round((balancingWeight / totalWeight) * 100) } : wan,
-  );
+
+  // A backup is "failing over" when it's carrying traffic in place of the
+  // WANs it backs up. In load-balancing mode those are the pool members
+  // (it's not one of them); in failover mode, every WAN with a higher
+  // failover priority (lower number). Either way only the ones not
+  // carrying traffic themselves count.
+  const lbMode = !!loadBalancing?.distributed;
+  const failoverFor = (c: (typeof classified)[number]): string[] | undefined => {
+    if (!c.wan.active) return undefined;
+    const primaries = classified.filter((o) => {
+      if (o === c || o.wan.active) return false;
+      if (lbMode) return !c.inPool && o.inPool;
+      return c.failoverPriority != null && o.failoverPriority != null && o.failoverPriority < c.failoverPriority;
+    });
+    return primaries.length > 0
+      ? primaries
+          .sort((a, b) => (a.failoverPriority ?? Infinity) - (b.failoverPriority ?? Infinity))
+          .map((o) => o.wan.ispName ?? o.wan.name)
+      : undefined;
+  };
+
+  const wans: UnifiWan[] = classified
+    .map((c) => ({
+      ...c.wan,
+      loadSharePercent:
+        c.balancingWeight && totalWeight > 0 ? Math.round((c.balancingWeight / totalWeight) * 100) : undefined,
+      failoverFor: failoverFor(c),
+    }))
+    // Match the controller's own WAN1/WAN2/WAN3 order; its API lists them in no particular order.
+    .sort((a, b) => (a.wanNumber ?? Infinity) - (b.wanNumber ?? Infinity));
 
   return {
     totalClients: clients.length,

@@ -30,6 +30,15 @@ export default function UnifiDisplay({
   const wanOk = data.wanStatus === "ok";
   const allDevicesOnline = data.devicesOnline === data.deviceCount;
   const offlineCount = data.deviceCount - data.devicesOnline;
+  const failingOver = data.wans.find((w) => w.failoverFor);
+  const warning = [
+    data.deviceCount > 0 && !allDevicesOnline ? `${offlineCount} UniFi device(s) offline` : undefined,
+    failingOver
+      ? `Failed over to ${failingOver.ispName ?? failingOver.name} (${failingOver.failoverFor!.join(", ")} down)`
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join("; ");
 
   return (
     <WidgetFrame
@@ -38,7 +47,7 @@ export default function UnifiDisplay({
       href={href}
       icon={icon}
       sources={sources}
-      warning={data.deviceCount > 0 && !allDevicesOnline ? `${offlineCount} UniFi device(s) offline` : undefined}
+      warning={warning || undefined}
     >
       <StatRow
         compact={compact}
@@ -63,15 +72,23 @@ export default function UnifiDisplay({
                   : wan.health === "online"
                     ? "text-emerald-500"
                     : "text-muted";
+            // A backup carrying traffic for a downed primary is flagged in
+            // orange rather than the normal "Active" accent: it works, but
+            // it's not how things are meant to be running.
+            const badge = wan.failoverFor ? "Failover" : wan.active ? "Active" : undefined;
+            const highlight = wan.failoverFor
+              ? "bg-orange-500/10 ring-1 ring-orange-500/60"
+              : wan.active
+                ? "bg-accent/10 ring-1 ring-accent/60"
+                : "";
+            const badgeTone = wan.failoverFor ? "text-orange-500" : wan.active ? "text-accent" : "text-muted";
             const body = (
               <div
-                className={`flex w-full flex-col items-center gap-0.5 rounded-md px-0.5 py-0.5 text-center ${
-                  wan.active ? "bg-accent/10 ring-1 ring-accent/60" : ""
-                }`}
+                className={`flex w-full flex-col items-center gap-0.5 rounded-md px-0.5 py-0.5 text-center ${highlight}`}
               >
-                <span className={`truncate text-[10px] font-medium ${wan.active ? "text-accent" : "text-muted"}`}>
-                  ISP {i + 1}
-                  {wan.active ? " · Active" : ""}
+                <span className={`truncate text-[10px] font-medium ${badgeTone}`}>
+                  ISP {wan.wanNumber ?? i + 1}
+                  {badge ? ` · ${badge}` : ""}
                 </span>
                 <div className="flex h-6 w-6 items-center justify-center">
                   <WidgetLogo icon={ispIcon(wan.ispName)} size={22} />
@@ -80,7 +97,9 @@ export default function UnifiDisplay({
               </div>
             );
             const tooltip = [
-              wan.active
+              wan.failoverFor
+                ? `Failover · covering for ${wan.failoverFor.join(", ")}`
+                : wan.active
                 ? wan.loadSharePercent != null
                   ? `Active · ${wan.loadSharePercent}% of load-balanced traffic`
                   : "Active uplink"
