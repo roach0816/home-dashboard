@@ -54,6 +54,11 @@ export type WeatherWidgetConfig = BaseWidgetConfig & {
   /** Ecowitt only — needed for forecast, since the local gateway has no location data of its own. */
   latitude?: number;
   longitude?: number;
+  /**
+   * Optional public page for this station's data (e.g. a Weather Underground
+   * or Tempest station page). The card's cloud icon links to it.
+   */
+  publicUrl?: string;
   unit: "fahrenheit" | "celsius";
   display: WeatherDisplayMode;
   forecastDays: number;

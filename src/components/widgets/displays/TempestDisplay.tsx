@@ -3,6 +3,7 @@
 import type { Widget } from "@/lib/types";
 import { useWidgetData } from "@/lib/widgets/useWidgetData";
 import { weatherEmoji } from "@/lib/weatherIcons";
+import { hostnameOf, publicPageHref } from "@/lib/url";
 import { WidgetLoading, WidgetError, SourceIcons, type DataSource } from "../primitives";
 import type { TempestForecast } from "@/lib/tempest";
 
@@ -32,6 +33,7 @@ export default function TempestDisplay({
   // though its forecast (like Tempest's) is cloud-sourced — so the current
   // block gets both badges, but forecast-only stays cloud-only.
   const currentSources: DataSource[] = config.provider === "ecowitt" ? ["cloud", "lan"] : ["cloud"];
+  const publicHref = publicPageHref(config.publicUrl);
 
   return (
     <div className={`animate-widget-in flex flex-col gap-2.5 ${compact ? "p-2.5" : "p-3.5"}`}>
@@ -52,7 +54,10 @@ export default function TempestDisplay({
               <p className="truncate text-sm font-medium text-foreground">{label}</p>
             )}
           </div>
-          <SourceIcons sources={showCurrent ? currentSources : sources} />
+          <SourceIcons
+            sources={showCurrent ? currentSources : sources}
+            cloudLink={publicHref ? { href: publicHref, title: `Open ${hostnameOf(publicHref)}` } : undefined}
+          />
         </div>
         {showCurrent && (
           // Doubles as this widget's "logo" corner — the live conditions icon is more

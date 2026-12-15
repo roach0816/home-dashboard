@@ -27,6 +27,8 @@ const weatherWidgetConfigSchema = z.object({
   label,
   refreshSeconds,
   cardSize,
+  linkToDevice,
+  publicUrl: z.string().max(500).optional(),
   provider: z.enum(["tempest", "ecowitt"]).default("tempest"),
   stationId: z.number().int().positive().optional(),
   ecowittHost: z.string().max(300).optional(),

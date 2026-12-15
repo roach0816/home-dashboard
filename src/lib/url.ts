@@ -6,6 +6,23 @@ export function normalizeUrl(input: string): string {
   return `http://${trimmed}`;
 }
 
+/**
+ * A user-entered public web page as a safe link: https:// is assumed when no
+ * scheme is given, and anything other than http(s) (e.g. "javascript:") is
+ * refused rather than rendered as a link.
+ */
+export function publicPageHref(input: string | undefined): string | undefined {
+  const trimmed = input?.trim();
+  if (!trimmed) return undefined;
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const url = new URL(withScheme);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function faviconUrl(rawUrl: string): string | null {
   try {
     const parsed = new URL(normalizeUrl(rawUrl));

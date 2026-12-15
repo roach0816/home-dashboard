@@ -55,6 +55,9 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
   {
     type: "tempest-weather",
     sources: ["cloud"],
+    // Ecowitt gateways serve a local dashboard; Tempest has no local page,
+    // so for Tempest this is always empty and the card never links.
+    linkField: "ecowittHost",
     defaultRefreshSeconds: 300,
     name: "Weather Station",
     description:

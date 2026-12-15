@@ -34,6 +34,8 @@ export default function TempestConfigModal({
   const [stationId, setStationId] = useState<number | undefined>(initial?.stationId);
 
   const [ecowittHost, setEcowittHost] = useState(initial?.ecowittHost ?? "");
+  const [linkToDevice, setLinkToDevice] = useState(Boolean(initial?.linkToDevice));
+  const [publicUrl, setPublicUrl] = useState(initial?.publicUrl ?? "");
   const [latitude, setLatitude] = useState(initial?.latitude != null ? String(initial.latitude) : "");
   const [longitude, setLongitude] = useState(initial?.longitude != null ? String(initial.longitude) : "");
   const [testState, setTestState] = useState<"idle" | "testing" | "ok" | "error">("idle");
@@ -87,6 +89,8 @@ export default function TempestConfigModal({
       ecowittHost: provider === "ecowitt" ? ecowittHost.trim() || undefined : undefined,
       latitude: provider === "ecowitt" && latitude.trim() ? Number(latitude) : undefined,
       longitude: provider === "ecowitt" && longitude.trim() ? Number(longitude) : undefined,
+      linkToDevice: provider === "ecowitt" ? linkToDevice : undefined,
+      publicUrl: publicUrl.trim() || undefined,
       label: label.trim() || undefined,
       unit,
       display,
@@ -243,6 +247,15 @@ export default function TempestConfigModal({
                 Your GW1100/GW2000/console&rsquo;s local IP — current conditions (temperature, humidity, wind, rain,
                 UV) are read directly from it over your local network, no cloud account needed.
               </p>
+              <label className="mt-2 flex items-center gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  checked={linkToDevice}
+                  onChange={(e) => setLinkToDevice(e.target.checked)}
+                  className="accent-accent"
+                />
+                Link card title to the gateway&rsquo;s local dashboard
+              </label>
             </div>
 
             {display !== "current" && (
@@ -288,6 +301,20 @@ export default function TempestConfigModal({
             </div>
           </>
         )}
+
+        <div>
+          <label className="mb-1 block text-xs font-medium text-muted">Public weather page (optional)</label>
+          <input
+            value={publicUrl}
+            onChange={(e) => setPublicUrl(e.target.value)}
+            placeholder="https://www.wunderground.com/dashboard/pws/YOURSTATION"
+            className="w-full rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-sm text-foreground outline-none focus:border-accent"
+          />
+          <p className="mt-1 text-[11px] text-muted">
+            Where you publish this station&rsquo;s data, e.g. Weather Underground or your Tempest station page. The
+            card&rsquo;s cloud icon links to it.
+          </p>
+        </div>
 
         <div>
           <label className="mb-1 block text-xs font-medium text-muted">Label (optional)</label>
