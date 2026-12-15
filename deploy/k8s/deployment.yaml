@@ -24,7 +24,7 @@ spec:
           # actually roll out: Fleet only re-applies a Deployment when its
           # manifest content changes, and ":latest" never changes as text
           # even when the image behind it does.
-          image: ghcr.io/roach0816/home-dashboard:839906bc5c81cb6c45168a3a19094eb4808660e9
+          image: ghcr.io/roach0816/home-dashboard:89d6c907b6df57de74c54b0418e53057de91d1d1
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
