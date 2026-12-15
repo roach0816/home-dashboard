@@ -11,6 +11,8 @@ export type UnifiWan = {
   upMbps?: number;
   /** Live up/down, read off the gateway device's own wan1/2/3 telemetry — undefined if it couldn't be matched. */
   up?: boolean;
+  /** True for the one WAN the gateway is currently routing traffic out of, when that could be determined. */
+  active?: boolean;
 };
 
 export type UnifiData = {
@@ -115,30 +117,78 @@ async function fetchWanProviders(
   }
 }
 
+type GatewayWan = { up?: boolean; ip?: string; ifname?: string };
+
 /**
- * Live per-WAN up/down, read off the gateway device's own telemetry rather
- * than derived from historical uptime stats (which could show "ok" for a
- * WAN that's down right now if it's mostly been fine over the stats
- * window). Gateway devices expose their WAN ports as wan1/wan2/wan3
- * sub-objects, each with an `up` boolean; wan_networkgroup values "WAN",
- * "WAN2", "WAN3" map onto those 1:1. Returns {} if no gateway device (with
- * this shape) is found — best-effort, matching fetchWanProviders' pattern.
+ * Live per-WAN telemetry, read off the gateway device itself rather than
+ * derived from historical uptime stats (which could show "ok" for a WAN
+ * that's down right now if it's mostly been fine over the stats window).
+ * Gateway devices expose their WAN ports as wan1/wan2/wan3 sub-objects;
+ * wan_networkgroup values "WAN", "WAN2", "WAN3" map onto those 1:1. The
+ * device's own `uplink` describes whichever WAN it's routing out of right
+ * now. Returns empty results if no gateway device (with this shape) is
+ * found — best-effort, matching fetchWanProviders' pattern.
  */
-function gatewayWanStatus(devices: unknown[]): Record<string, boolean> {
+function gatewayWans(devices: unknown[]): {
+  byGroup: Record<string, GatewayWan>;
+  uplink?: { ifname?: string; ip?: string; comment?: string };
+} {
   for (const device of devices) {
-    const d = device as Record<string, { up?: boolean } | unknown>;
+    const d = device as Record<string, unknown>;
     if (!d.wan1 && !d.wan2) continue;
-    const status: Record<string, boolean> = {};
+    const byGroup: Record<string, GatewayWan> = {};
     for (const key of ["wan1", "wan2", "wan3"]) {
-      const wan = d[key] as { up?: boolean } | undefined;
-      if (wan && typeof wan.up === "boolean") {
-        const networkgroup = key === "wan1" ? "WAN" : `WAN${key.slice(3)}`;
-        status[networkgroup] = wan.up;
-      }
+      const wan = d[key] as { up?: unknown; ip?: unknown; ifname?: unknown } | undefined;
+      if (!wan) continue;
+      const networkgroup = key === "wan1" ? "WAN" : `WAN${key.slice(3)}`;
+      byGroup[networkgroup] = {
+        up: typeof wan.up === "boolean" ? wan.up : undefined,
+        ip: typeof wan.ip === "string" && wan.ip ? wan.ip : undefined,
+        ifname: typeof wan.ifname === "string" && wan.ifname ? wan.ifname : undefined,
+      };
     }
-    return status;
+    const u = d.uplink as { name?: unknown; ip?: unknown; comment?: unknown } | undefined;
+    const uplink = u
+      ? {
+          ifname: typeof u.name === "string" ? u.name : undefined,
+          ip: typeof u.ip === "string" ? u.ip : undefined,
+          comment: typeof u.comment === "string" ? u.comment : undefined,
+        }
+      : undefined;
+    return { byGroup, uplink };
   }
-  return {};
+  return { byGroup: {} };
+}
+
+/**
+ * Which WAN (by networkgroup) traffic is going out of right now, or
+ * undefined if that can't be pinned to exactly one. Tries, in order: the
+ * gateway's uplink interface name, its uplink's own WAN label, then the
+ * WAN IP the health endpoint reports — each matched against the per-WAN
+ * telemetry. A WAN known to be down is never reported as active.
+ */
+function activeWanGroup(
+  byGroup: Record<string, GatewayWan>,
+  uplink: { ifname?: string; ip?: string; comment?: string } | undefined,
+  healthWanIp: string | undefined,
+): string | undefined {
+  const groups = Object.entries(byGroup).filter(([, w]) => w.up !== false);
+  const unique = (matches: Array<[string, GatewayWan]>) => (matches.length === 1 ? matches[0][0] : undefined);
+
+  if (uplink?.ifname) {
+    const hit = unique(groups.filter(([, w]) => w.ifname === uplink.ifname));
+    if (hit) return hit;
+  }
+  if (uplink?.comment) {
+    const label = uplink.comment.toUpperCase();
+    if (groups.some(([g]) => g === label)) return label;
+  }
+  for (const ip of [uplink?.ip, healthWanIp]) {
+    if (!ip) continue;
+    const hit = unique(groups.filter(([, w]) => w.ip === ip));
+    if (hit) return hit;
+  }
+  return undefined;
 }
 
 export async function fetchUnifiData(
@@ -171,7 +221,7 @@ export async function fetchUnifiData(
   await assertOk(devicesRes, "UniFi");
   const devicesBody = (await devicesRes.json()) as { data: Array<{ state?: number }> };
   const devices = devicesBody.data ?? [];
-  const wanStatusByGroup = gatewayWanStatus(devices);
+  const gateway = gatewayWans(devices);
 
   const healthRes = await integrationFetch(`${base}${prefix}/api/s/${site}/stat/health`, {
     headers,
@@ -185,12 +235,14 @@ export async function fetchUnifiData(
   const wan = healthBody.data?.find((s) => s.subsystem === "wan");
 
   const rawWans = await fetchWanProviders(base, prefix, site, headers, config.insecureTls);
+  const activeGroup = activeWanGroup(gateway.byGroup, gateway.uplink, wan?.wan_ip);
   const wans: UnifiWan[] = rawWans.map(({ name, ispName, downMbps, upMbps, networkgroup }) => ({
     name,
     ispName,
     downMbps,
     upMbps,
-    up: networkgroup ? wanStatusByGroup[networkgroup] : undefined,
+    up: networkgroup ? gateway.byGroup[networkgroup]?.up : undefined,
+    active: activeGroup !== undefined && networkgroup === activeGroup,
   }));
 
   return {

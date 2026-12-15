@@ -15,6 +15,8 @@ export function resolveIconSrc(icon: string | undefined | null): string | null {
   const trimmed = icon.trim();
   if (/^data:image\//i.test(trimmed)) return trimmed;
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  // Root-relative path to an image this app serves itself (e.g. /isp-logos/…).
+  if (/^\/[^/]/.test(trimmed)) return trimmed;
   if (isIconifyId(trimmed)) return iconifyUrl(trimmed);
   return null;
 }

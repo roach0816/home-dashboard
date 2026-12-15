@@ -57,20 +57,31 @@ export default function UnifiDisplay({
           {data.wans.map((wan, i) => {
             const statusTone = wan.up === false ? "text-red-400" : wan.up === true ? "text-emerald-500" : "text-muted";
             const body = (
-              <div className="flex w-full flex-col items-center gap-0.5 text-center">
-                <span className="truncate text-[10px] font-medium text-muted">ISP {i + 1}</span>
+              <div
+                className={`flex w-full flex-col items-center gap-0.5 rounded-md px-0.5 py-0.5 text-center ${
+                  wan.active ? "bg-accent/10 ring-1 ring-accent/60" : ""
+                }`}
+              >
+                <span className={`truncate text-[10px] font-medium ${wan.active ? "text-accent" : "text-muted"}`}>
+                  ISP {i + 1}
+                  {wan.active ? " · Active" : ""}
+                </span>
                 <div className="flex h-6 w-6 items-center justify-center">
                   <WidgetLogo icon={ispIcon(wan.ispName)} size={22} />
                 </div>
                 <span className={`max-w-full truncate text-[11px] ${statusTone}`}>{wan.ispName ?? "Unknown ISP"}</span>
               </div>
             );
-            const speedLabel =
-              wan.downMbps != null && wan.upMbps != null ? `${wan.downMbps}/${wan.upMbps} Mbps (down/up)` : undefined;
+            const tooltip = [
+              wan.active ? "Active uplink" : undefined,
+              wan.downMbps != null && wan.upMbps != null ? `${wan.downMbps}/${wan.upMbps} Mbps (down/up)` : undefined,
+            ]
+              .filter(Boolean)
+              .join(" · ");
             return (
               <div key={wan.name} className="min-w-0">
-                {speedLabel ? (
-                  <Tooltip label={speedLabel} className="w-full">
+                {tooltip ? (
+                  <Tooltip label={tooltip} className="w-full">
                     {body}
                   </Tooltip>
                 ) : (
