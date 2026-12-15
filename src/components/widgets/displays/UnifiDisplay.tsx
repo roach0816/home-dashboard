@@ -80,7 +80,11 @@ export default function UnifiDisplay({
               </div>
             );
             const tooltip = [
-              wan.active ? "Active uplink" : undefined,
+              wan.active
+                ? wan.loadSharePercent != null
+                  ? `Active · ${wan.loadSharePercent}% of load-balanced traffic`
+                  : "Active uplink"
+                : undefined,
               wan.healthReason,
               wan.latencyMs != null ? `${wan.latencyMs} ms` : undefined,
               wan.downMbps != null && wan.upMbps != null ? `${wan.downMbps}/${wan.upMbps} Mbps (down/up)` : undefined,

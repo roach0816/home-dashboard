@@ -11,8 +11,14 @@ export type UnifiWan = {
   upMbps?: number;
   /** Live up/down, read off the gateway device's own wan1/2/3 telemetry — undefined if it couldn't be matched. */
   up?: boolean;
-  /** True for the one WAN the gateway is currently routing traffic out of, when that could be determined. */
+  /**
+   * True for each WAN currently carrying traffic: the gateway's current
+   * uplink, plus — in load-balancing mode — every load-balanced WAN that
+   * isn't offline.
+   */
   active?: boolean;
+  /** This WAN's share of load-balanced traffic (0–100), among the active load-balanced WANs. */
+  loadSharePercent?: number;
   /**
    * Whether this WAN can actually reach the internet right now — not just
    * whether its port has link. Undefined when there isn't enough data.
@@ -125,6 +131,49 @@ async function fetchWanProviders(
     return wans;
   } catch {
     return [];
+  }
+}
+
+type LoadBalancing = { distributed: boolean; byGroup: Record<string, { distributed: boolean; weight?: number }> };
+
+/**
+ * Multi-WAN mode and each WAN's role in it, from the v2 load-balancing API
+ * (verified against a real UDM: top-level `mode` is "DISTRIBUTED" when load
+ * balancing is on; each entry in `wan_interfaces` is "DISTRIBUTED" when
+ * it's in the pool, "FAILOVER_ONLY" when it's a backup). Best-effort like
+ * fetchWanProviders: undefined if unsupported, which leaves active-WAN
+ * detection to the gateway's single current uplink.
+ */
+async function fetchLoadBalancing(
+  base: string,
+  prefix: string,
+  site: string,
+  headers: Record<string, string>,
+  insecure: boolean | undefined,
+): Promise<LoadBalancing | undefined> {
+  try {
+    const res = await integrationFetch(`${base}${prefix}/v2/api/site/${site}/wan/load-balancing/configuration`, {
+      headers,
+      insecure,
+      cache: "no-store",
+    });
+    if (!res.ok) return undefined;
+    const body = (await res.json()) as {
+      mode?: unknown;
+      wan_interfaces?: Array<{ mode?: unknown; weight?: unknown; wan_networkgroup?: unknown }>;
+    };
+    if (typeof body?.mode !== "string" || !Array.isArray(body.wan_interfaces)) return undefined;
+    const byGroup: LoadBalancing["byGroup"] = {};
+    for (const wan of body.wan_interfaces) {
+      if (typeof wan?.wan_networkgroup !== "string") continue;
+      byGroup[wan.wan_networkgroup] = {
+        distributed: wan.mode === "DISTRIBUTED",
+        weight: typeof wan.weight === "number" && wan.weight > 0 ? wan.weight : undefined,
+      };
+    }
+    return { distributed: body.mode === "DISTRIBUTED", byGroup };
+  } catch {
+    return undefined;
   }
 }
 
@@ -339,10 +388,13 @@ export async function fetchUnifiData(
   const wan = healthBody.data?.find((s) => s.subsystem === "wan");
   const monitorsByGroup = wanMonitorStats(wan);
 
-  const rawWans = await fetchWanProviders(base, prefix, site, headers, config.insecureTls);
-  const activeGroup = activeWanGroup(gateway.byGroup, gateway.uplink, wan?.wan_ip);
+  const [rawWans, loadBalancing] = await Promise.all([
+    fetchWanProviders(base, prefix, site, headers, config.insecureTls),
+    fetchLoadBalancing(base, prefix, site, headers, config.insecureTls),
+  ]);
+  const uplinkGroup = activeWanGroup(gateway.byGroup, gateway.uplink, wan?.wan_ip);
   const nowS = Date.now() / 1000;
-  const wans: UnifiWan[] = rawWans.map(({ name, ispName, downMbps, upMbps, networkgroup }) => {
+  const classified = rawWans.map(({ name, ispName, downMbps, upMbps, networkgroup }) => {
     const gw = networkgroup ? gateway.byGroup[networkgroup] : undefined;
     const monitors = networkgroup ? monitorsByGroup[networkgroup] : undefined;
     const latencyMs = gw?.latencyMs ?? monitors?.latencyMs;
@@ -352,17 +404,28 @@ export async function fetchUnifiData(
         ? { downMbps: st.downMbps, planDownMbps: downMbps }
         : undefined;
     const status = classifyWan(gw, monitors, latencyMs, speedTest);
-    return {
+    const lb = loadBalancing?.distributed && networkgroup ? loadBalancing.byGroup[networkgroup] : undefined;
+    // In the load-balancing pool and able to carry traffic.
+    const balancing = !!lb?.distributed && status.health !== "offline";
+    const wan: UnifiWan = {
       name,
       ispName,
       downMbps,
       upMbps,
       up: gw?.up,
-      active: activeGroup !== undefined && networkgroup === activeGroup,
+      active: balancing || (uplinkGroup !== undefined && networkgroup === uplinkGroup),
       latencyMs: status.health === "offline" ? undefined : latencyMs,
       ...status,
     };
+    return { wan, balancingWeight: balancing ? lb?.weight : undefined };
   });
+
+  // Share of traffic among the load-balanced WANs that are up right now, so
+  // a pool member dropping out shows the others picking up its share.
+  const totalWeight = classified.reduce((sum, c) => sum + (c.balancingWeight ?? 0), 0);
+  const wans: UnifiWan[] = classified.map(({ wan, balancingWeight }) =>
+    balancingWeight && totalWeight > 0 ? { ...wan, loadSharePercent: Math.round((balancingWeight / totalWeight) * 100) } : wan,
+  );
 
   return {
     totalClients: clients.length,
