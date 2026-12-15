@@ -6,6 +6,9 @@ import { assertOk } from "./util";
 export type EnphaseData = {
   currentWatts: number;
   todayWattHours: number;
+  /** Undefined when the Envoy doesn't report it (e.g. older firmware without /api/v1/production). */
+  lastSevenDaysWattHours?: number;
+  lifetimeWattHours?: number;
 };
 
 type ProductionEntry = {
@@ -14,9 +17,18 @@ type ProductionEntry = {
   measurementType?: string;
   wNow?: number;
   whToday?: number;
+  whLastSevenDays?: number;
+  whLifetime?: number;
 };
 
-type V1Production = { wattsNow?: number; wattHoursToday?: number };
+type V1Production = {
+  wattsNow?: number;
+  wattHoursToday?: number;
+  wattHoursSevenDays?: number;
+  wattHoursLifetime?: number;
+};
+
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
 /**
  * Where the numbers come from depends on the Envoy's hardware:
@@ -56,16 +68,31 @@ export async function fetchEnphaseData(
     (p) => p.type === "eim" && (p.activeCount ?? 0) > 0 && (p.measurementType ?? "production") === "production",
   );
   if (meter && typeof meter.wNow === "number" && typeof meter.whToday === "number") {
-    return { currentWatts: Math.max(0, meter.wNow), todayWattHours: meter.whToday };
-  }
-
-  if (v1 && typeof v1.wattsNow === "number" && typeof v1.wattHoursToday === "number") {
-    return { currentWatts: v1.wattsNow, todayWattHours: v1.wattHoursToday };
+    return {
+      currentWatts: Math.max(0, meter.wNow),
+      todayWattHours: meter.whToday,
+      lastSevenDaysWattHours: num(meter.whLastSevenDays) ?? num(v1?.wattHoursSevenDays),
+      lifetimeWattHours: num(meter.whLifetime) ?? num(v1?.wattHoursLifetime),
+    };
   }
 
   const inverters = body.production?.find((p) => p.type === "inverters");
+
+  if (v1 && typeof v1.wattsNow === "number" && typeof v1.wattHoursToday === "number") {
+    return {
+      currentWatts: v1.wattsNow,
+      todayWattHours: v1.wattHoursToday,
+      lastSevenDaysWattHours: num(v1.wattHoursSevenDays),
+      lifetimeWattHours: num(v1.wattHoursLifetime) ?? num(inverters?.whLifetime),
+    };
+  }
+
   if (!inverters) throw new Error("Unexpected response from Envoy — no production reading found.");
-  return { currentWatts: inverters.wNow ?? 0, todayWattHours: inverters.whToday ?? 0 };
+  return {
+    currentWatts: inverters.wNow ?? 0,
+    todayWattHours: inverters.whToday ?? 0,
+    lifetimeWattHours: num(inverters.whLifetime),
+  };
 }
 
 /** Best-effort: undefined if the endpoint is missing or errors, leaving production.json to answer. */

@@ -146,12 +146,18 @@ export function WidgetError({
 export function StatRow({
   items,
   compact,
+  columns,
 }: {
   items: Array<{ value: string | number; unit?: string; caption: string }>;
   compact?: boolean;
+  /** Lay the stats out in a grid with this many columns instead of a single row (for cards with more stats than fit across). */
+  columns?: number;
 }) {
   return (
-    <div className={`flex ${compact ? "gap-3" : "gap-4"}`}>
+    <div
+      className={columns ? `grid ${compact ? "gap-x-3 gap-y-1.5" : "gap-x-4 gap-y-2"}` : `flex ${compact ? "gap-3" : "gap-4"}`}
+      style={columns ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined}
+    >
       {items.map((item, i) => (
         <div key={i} className="flex flex-col">
           <span className="text-xl font-semibold text-foreground">

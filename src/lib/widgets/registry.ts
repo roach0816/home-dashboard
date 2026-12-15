@@ -262,9 +262,16 @@ export const WIDGET_REGISTRY: WidgetDefinition[] = [
     linkField: "baseUrl",
     defaultRefreshSeconds: 60,
     name: "Enphase Solar",
-    description: "Current solar production and energy produced today.",
+    description: "Solar production now, plus energy produced today, over the last 7 days, and lifetime.",
     icon: "selfhst:enphase",
-    configFields: [{ key: "baseUrl", label: "Envoy URL", type: "url", placeholder: "http://envoy.local" }],
+    // Defaults here must match EnphaseDisplay's fallbacks for unset values.
+    configFields: [
+      { key: "baseUrl", label: "Envoy URL", type: "url", placeholder: "http://envoy.local" },
+      { key: "showNow", label: "Show current production", type: "checkbox", defaultValue: true },
+      { key: "showToday", label: "Show energy today", type: "checkbox", defaultValue: true },
+      { key: "showLastSevenDays", label: "Show energy over the last 7 days", type: "checkbox", defaultValue: false },
+      { key: "showLifetime", label: "Show lifetime energy", type: "checkbox", defaultValue: false },
+    ],
     secretFields: [{ key: "token", label: "Envoy access token", helpText: "See README for how to generate one." }],
   },
   {

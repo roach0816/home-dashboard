@@ -135,6 +135,15 @@ export type UptimeKumaConfig = BaseWidgetConfig & {
 export type EnphaseConfig = BaseWidgetConfig & {
   /** Local Envoy gateway IP/hostname, e.g. http://envoy.local */
   baseUrl: string;
+  /**
+   * Which stats the card shows. Unset means the default: now and today on,
+   * last 7 days and lifetime off (the card's original two stats), so cards
+   * saved before these options existed look the same.
+   */
+  showNow?: boolean;
+  showToday?: boolean;
+  showLastSevenDays?: boolean;
+  showLifetime?: boolean;
 };
 
 export type SpeedtestConfig = BaseWidgetConfig;

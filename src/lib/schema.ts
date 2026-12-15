@@ -97,7 +97,17 @@ const radarrConfigSchema = z.object({
 });
 const truenasConfigSchema = z.object({ label, refreshSeconds, cardSize, linkToDevice, baseUrl, insecureTls });
 const uptimeKumaConfigSchema = z.object({ label, refreshSeconds, cardSize, linkToDevice, baseUrl });
-const enphaseConfigSchema = z.object({ label, refreshSeconds, cardSize, linkToDevice, baseUrl });
+const enphaseConfigSchema = z.object({
+  label,
+  refreshSeconds,
+  cardSize,
+  linkToDevice,
+  baseUrl,
+  showNow: z.boolean().optional(),
+  showToday: z.boolean().optional(),
+  showLastSevenDays: z.boolean().optional(),
+  showLifetime: z.boolean().optional(),
+});
 const speedtestConfigSchema = z.object({ label, cardSize });
 const nextcloudConfigSchema = z.object({ label, refreshSeconds, cardSize, linkToDevice, baseUrl });
 const pingMonitorConfigSchema = z.object({
