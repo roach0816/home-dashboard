@@ -30,7 +30,8 @@ export default function EnphaseDisplay({
         compact={compact}
         items={[
           { value: (data.currentWatts / 1000).toFixed(2), unit: "kW", caption: "now" },
-          { value: (data.todayWattHours / 1000).toFixed(1), unit: "kWh", caption: "today" },
+          // Two decimals while the day's total is small (early morning, cloudy days), so it isn't rounded to "0.0".
+          { value: (data.todayWattHours / 1000).toFixed(data.todayWattHours < 10_000 ? 2 : 1), unit: "kWh", caption: "today" },
         ]}
       />
     </WidgetFrame>
