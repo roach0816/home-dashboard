@@ -13,7 +13,18 @@ export type UnifiWan = {
   up?: boolean;
   /** True for the one WAN the gateway is currently routing traffic out of, when that could be determined. */
   active?: boolean;
+  /**
+   * Whether this WAN can actually reach the internet right now — not just
+   * whether its port has link. Undefined when there isn't enough data.
+   */
+  health?: WanHealth;
+  /** Why `health` is what it is, for display (e.g. "No link", "High latency"). */
+  healthReason?: string;
+  /** Average latency to UniFi's WAN monitor targets, in ms. */
+  latencyMs?: number;
 };
+
+export type WanHealth = "online" | "degraded" | "offline";
 
 export type UnifiData = {
   totalClients: number;
@@ -117,34 +128,55 @@ async function fetchWanProviders(
   }
 }
 
-type GatewayWan = { up?: boolean; ip?: string; ifname?: string };
+type GatewayWan = {
+  /** Physical link on the port. True even with no internet behind it (e.g. a Starlink router with no dish). */
+  up?: boolean;
+  ip?: string;
+  ifname?: string;
+  /** The gateway's own internet-reachability verdict, from `last_wan_status` ("online"/"offline") and `last_wan_interfaces[].alive`. */
+  reachable?: boolean;
+  /** Live latency to the gateway's monitor targets, in ms. */
+  latencyMs?: number;
+};
+
+type GatewaySpeedTest = { ifname: string; downMbps: number; runAt?: number };
 
 /**
  * Live per-WAN telemetry, read off the gateway device itself rather than
  * derived from historical uptime stats (which could show "ok" for a WAN
  * that's down right now if it's mostly been fine over the stats window).
  * Gateway devices expose their WAN ports as wan1/wan2/wan3 sub-objects;
- * wan_networkgroup values "WAN", "WAN2", "WAN3" map onto those 1:1. The
- * device's own `uplink` describes whichever WAN it's routing out of right
- * now. Returns empty results if no gateway device (with this shape) is
- * found — best-effort, matching fetchWanProviders' pattern.
+ * wan_networkgroup values "WAN", "WAN2", "WAN3" map onto those 1:1, and
+ * `last_wan_status` / `last_wan_interfaces` are keyed by those same
+ * networkgroups (verified against a real UDM). The device's own `uplink`
+ * describes whichever WAN it's routing out of right now. Returns empty
+ * results if no gateway device (with this shape) is found — best-effort,
+ * matching fetchWanProviders' pattern.
  */
 function gatewayWans(devices: unknown[]): {
   byGroup: Record<string, GatewayWan>;
   uplink?: { ifname?: string; ip?: string; comment?: string };
+  speedTest?: GatewaySpeedTest;
 } {
   for (const device of devices) {
     const d = device as Record<string, unknown>;
     if (!d.wan1 && !d.wan2) continue;
+    const lastStatus = (d.last_wan_status ?? {}) as Record<string, unknown>;
+    const lastInterfaces = (d.last_wan_interfaces ?? {}) as Record<string, { alive?: unknown } | undefined>;
     const byGroup: Record<string, GatewayWan> = {};
     for (const key of ["wan1", "wan2", "wan3"]) {
-      const wan = d[key] as { up?: unknown; ip?: unknown; ifname?: unknown } | undefined;
+      const wan = d[key] as { up?: unknown; ip?: unknown; ifname?: unknown; latency?: unknown } | undefined;
       if (!wan) continue;
       const networkgroup = key === "wan1" ? "WAN" : `WAN${key.slice(3)}`;
+      const status = lastStatus[networkgroup];
+      const alive = lastInterfaces[networkgroup]?.alive;
       byGroup[networkgroup] = {
         up: typeof wan.up === "boolean" ? wan.up : undefined,
         ip: typeof wan.ip === "string" && wan.ip ? wan.ip : undefined,
         ifname: typeof wan.ifname === "string" && wan.ifname ? wan.ifname : undefined,
+        reachable:
+          status === "online" ? true : status === "offline" ? false : typeof alive === "boolean" ? alive : undefined,
+        latencyMs: typeof wan.latency === "number" && wan.latency > 0 ? Math.round(wan.latency) : undefined,
       };
     }
     const u = d.uplink as { name?: unknown; ip?: unknown; comment?: unknown } | undefined;
@@ -155,7 +187,19 @@ function gatewayWans(devices: unknown[]): {
           comment: typeof u.comment === "string" ? u.comment : undefined,
         }
       : undefined;
-    return { byGroup, uplink };
+    // Only trusted when it names the interface it ran over — the health
+    // endpoint's copy of this result doesn't, and a test run while a backup
+    // WAN was active would otherwise be pinned on the primary.
+    const st = d["speedtest-status"] as { source_interface?: unknown; xput_download?: unknown; rundate?: unknown } | undefined;
+    const speedTest =
+      st && typeof st.source_interface === "string" && typeof st.xput_download === "number" && st.xput_download > 0
+        ? {
+            ifname: st.source_interface,
+            downMbps: st.xput_download,
+            runAt: typeof st.rundate === "number" ? st.rundate : undefined,
+          }
+        : undefined;
+    return { byGroup, uplink, speedTest };
   }
   return { byGroup: {} };
 }
@@ -189,6 +233,66 @@ function activeWanGroup(
     if (hit) return hit;
   }
   return undefined;
+}
+
+/** Latency above this (ms) marks a WAN degraded. Starlink and 5G home internet normally sit well under it. */
+const HIGH_LATENCY_MS = 150;
+/** A speed test below this fraction of the WAN's configured plan speed marks it degraded. */
+const SLOW_SPEED_FRACTION = 0.25;
+/** Speed tests older than this are too stale to judge a WAN by. */
+const SPEED_TEST_MAX_AGE_S = 24 * 60 * 60;
+
+type WanMonitorStats = { latencyMs?: number; checks: number; failing: number };
+
+/**
+ * Per-WAN results from UniFi's WAN monitors (the gateway's periodic
+ * pings/DNS lookups out of each WAN), from the health endpoint's
+ * `uptime_stats`, keyed by networkgroup ("WAN", "WAN2", …). Despite the
+ * name, `alerting_monitors` is not "monitors failing right now": it's the
+ * set used for alerting, each carrying its current `health` ("good"/"bad").
+ * `latency_average` is over the stats window, so it's only a fallback for
+ * the gateway's live per-WAN latency.
+ */
+function wanMonitorStats(healthWan: unknown): Record<string, WanMonitorStats> {
+  const uptime = (healthWan as { uptime_stats?: unknown } | undefined)?.uptime_stats;
+  if (!uptime || typeof uptime !== "object") return {};
+  const result: Record<string, WanMonitorStats> = {};
+  for (const [group, raw] of Object.entries(uptime as Record<string, unknown>)) {
+    const st = raw as { latency_average?: unknown; alerting_monitors?: unknown } | undefined;
+    if (!st || typeof st !== "object") continue;
+    const checks = Array.isArray(st.alerting_monitors) ? (st.alerting_monitors as Array<{ health?: unknown }>) : [];
+    result[group.toUpperCase()] = {
+      // 0 / missing means "no successful pings", not an instant round trip.
+      latencyMs: typeof st.latency_average === "number" && st.latency_average > 0 ? Math.round(st.latency_average) : undefined,
+      checks: checks.filter((m) => m?.health === "good" || m?.health === "bad").length,
+      failing: checks.filter((m) => m?.health === "bad").length,
+    };
+  }
+  return result;
+}
+
+function classifyWan(
+  gw: GatewayWan | undefined,
+  monitors: WanMonitorStats | undefined,
+  latencyMs: number | undefined,
+  speedTest: { downMbps: number; planDownMbps: number } | undefined,
+): { health?: WanHealth; healthReason?: string } {
+  if (gw?.up === false) return { health: "offline", healthReason: "No link" };
+  if (gw?.reachable === false) return { health: "offline", healthReason: "No internet" };
+  if (monitors && monitors.checks > 0 && monitors.failing >= monitors.checks) {
+    return { health: "offline", healthReason: "No internet" };
+  }
+  if (monitors && monitors.failing > 0) {
+    return { health: "degraded", healthReason: `${monitors.failing} of ${monitors.checks} health checks failing` };
+  }
+  if (latencyMs != null && latencyMs > HIGH_LATENCY_MS) return { health: "degraded", healthReason: "High latency" };
+  if (speedTest && speedTest.downMbps < speedTest.planDownMbps * SLOW_SPEED_FRACTION) {
+    return { health: "degraded", healthReason: `Slow (${Math.round(speedTest.downMbps)} Mbps measured)` };
+  }
+  if (gw?.reachable === true || (monitors && monitors.checks > 0) || gw?.up === true) {
+    return { health: "online", healthReason: "Online" };
+  }
+  return {};
 }
 
 export async function fetchUnifiData(
@@ -233,17 +337,32 @@ export async function fetchUnifiData(
     data: Array<{ subsystem: string; status: string; wan_ip?: string }>;
   };
   const wan = healthBody.data?.find((s) => s.subsystem === "wan");
+  const monitorsByGroup = wanMonitorStats(wan);
 
   const rawWans = await fetchWanProviders(base, prefix, site, headers, config.insecureTls);
   const activeGroup = activeWanGroup(gateway.byGroup, gateway.uplink, wan?.wan_ip);
-  const wans: UnifiWan[] = rawWans.map(({ name, ispName, downMbps, upMbps, networkgroup }) => ({
-    name,
-    ispName,
-    downMbps,
-    upMbps,
-    up: networkgroup ? gateway.byGroup[networkgroup]?.up : undefined,
-    active: activeGroup !== undefined && networkgroup === activeGroup,
-  }));
+  const nowS = Date.now() / 1000;
+  const wans: UnifiWan[] = rawWans.map(({ name, ispName, downMbps, upMbps, networkgroup }) => {
+    const gw = networkgroup ? gateway.byGroup[networkgroup] : undefined;
+    const monitors = networkgroup ? monitorsByGroup[networkgroup] : undefined;
+    const latencyMs = gw?.latencyMs ?? monitors?.latencyMs;
+    const st = gateway.speedTest;
+    const speedTest =
+      st && downMbps && gw?.ifname === st.ifname && (st.runAt == null || nowS - st.runAt < SPEED_TEST_MAX_AGE_S)
+        ? { downMbps: st.downMbps, planDownMbps: downMbps }
+        : undefined;
+    const status = classifyWan(gw, monitors, latencyMs, speedTest);
+    return {
+      name,
+      ispName,
+      downMbps,
+      upMbps,
+      up: gw?.up,
+      active: activeGroup !== undefined && networkgroup === activeGroup,
+      latencyMs: status.health === "offline" ? undefined : latencyMs,
+      ...status,
+    };
+  });
 
   return {
     totalClients: clients.length,

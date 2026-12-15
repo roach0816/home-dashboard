@@ -55,7 +55,14 @@ export default function UnifiDisplay({
           style={{ gridTemplateColumns: `repeat(${data.wans.length}, minmax(0, 1fr))` }}
         >
           {data.wans.map((wan, i) => {
-            const statusTone = wan.up === false ? "text-red-400" : wan.up === true ? "text-emerald-500" : "text-muted";
+            const statusTone =
+              wan.health === "offline"
+                ? "text-red-500"
+                : wan.health === "degraded"
+                  ? "text-orange-500"
+                  : wan.health === "online"
+                    ? "text-emerald-500"
+                    : "text-muted";
             const body = (
               <div
                 className={`flex w-full flex-col items-center gap-0.5 rounded-md px-0.5 py-0.5 text-center ${
@@ -74,12 +81,18 @@ export default function UnifiDisplay({
             );
             const tooltip = [
               wan.active ? "Active uplink" : undefined,
+              wan.healthReason,
+              wan.latencyMs != null ? `${wan.latencyMs} ms` : undefined,
               wan.downMbps != null && wan.upMbps != null ? `${wan.downMbps}/${wan.upMbps} Mbps (down/up)` : undefined,
             ]
               .filter(Boolean)
               .join(" · ");
             return (
-              <div key={wan.name} className="min-w-0">
+              // `flex` so the Tooltip wrapper (inline-flex) is laid out as a
+              // flex item, not inline content — otherwise it sits on a text
+              // line and gets pushed down by the line's strut, misaligning
+              // WANs with a tooltip against ones without (no plan speed set).
+              <div key={wan.name} className="flex min-w-0">
                 {tooltip ? (
                   <Tooltip label={tooltip} className="w-full">
                     {body}
