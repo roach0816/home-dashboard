@@ -103,6 +103,17 @@
   --accent-foreground: #282828;
 }
 
+/* Nothing on the dashboard is meant to scroll sideways, but things that sit
+   past the edge of a phone screen — e.g. a hidden (transparent but still laid
+   out) WAN tooltip centered over the rightmost ISP in the UniFi widget — would
+   otherwise widen the page and let it pan left/right. `clip` (unlike `hidden`)
+   doesn't turn html/body into scroll containers, so sticky positioning and
+   pinch-zoom panning keep working. */
+html,
+body {
+  overflow-x: clip;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
