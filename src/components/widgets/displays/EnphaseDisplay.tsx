@@ -27,11 +27,35 @@ export default function EnphaseDisplay({
   // Unset options fall back to the registry defaults (now + today on), so
   // cards saved before these options existed look the same.
   const { showNow = true, showToday = true, showLastSevenDays = false, showLifetime = false } = widget.config;
-  const items: Array<{ value: string; unit: string; caption: string }> = [];
-  if (showNow) items.push({ value: (data.currentWatts / 1000).toFixed(2), unit: "kW", caption: "now" });
-  if (showToday) items.push({ ...formatEnergy(data.todayWattHours), caption: "today" });
+  // Each stat's tooltip gives the same stat one period back.
+  const previous = data.previous ?? {};
+  const compare = (label: string, prior: number | undefined, format: typeof formatEnergy) => {
+    if (prior == null) return `${label}: no reading recorded`;
+    const { value, unit } = format(prior);
+    return `${label}: ${value} ${unit}`;
+  };
+
+  const items: Array<{ value: string; unit: string; caption: string; tooltip?: string }> = [];
+  if (showNow) {
+    items.push({
+      ...formatPower(data.currentWatts),
+      caption: "now",
+      tooltip: compare("Yesterday at this time", previous.currentWatts, formatPower),
+    });
+  }
+  if (showToday) {
+    items.push({
+      ...formatEnergy(data.todayWattHours),
+      caption: "today",
+      tooltip: compare("Yesterday by this time", previous.todayWattHours, formatEnergy),
+    });
+  }
   if (showLastSevenDays && data.lastSevenDaysWattHours != null) {
-    items.push({ ...formatEnergy(data.lastSevenDaysWattHours), caption: "last 7 days" });
+    items.push({
+      ...formatEnergy(data.lastSevenDaysWattHours),
+      caption: "last 7 days",
+      tooltip: compare("Previous 7 days", previous.lastSevenDaysWattHours, formatEnergy),
+    });
   }
   if (showLifetime && data.lifetimeWattHours != null) {
     items.push({ ...formatEnergy(data.lifetimeWattHours), caption: "lifetime" });
@@ -47,6 +71,10 @@ export default function EnphaseDisplay({
       )}
     </WidgetFrame>
   );
+}
+
+function formatPower(watts: number): { value: string; unit: string } {
+  return { value: (watts / 1000).toFixed(2), unit: "kW" };
 }
 
 /**

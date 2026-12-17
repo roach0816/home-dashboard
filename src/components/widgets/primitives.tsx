@@ -192,7 +192,8 @@ export function StatRow({
   compact,
   columns,
 }: {
-  items: Array<{ value: string | number; unit?: string; caption: string }>;
+  /** `tooltip`, when set, shows on hover (or tap) over that stat. */
+  items: Array<{ value: string | number; unit?: string; caption: string; tooltip?: string }>;
   compact?: boolean;
   /** Lay the stats out in a grid with this many columns instead of a single row (for cards with more stats than fit across). */
   columns?: number;
@@ -202,15 +203,26 @@ export function StatRow({
       className={columns ? `grid ${compact ? "gap-x-3 gap-y-1.5" : "gap-x-4 gap-y-2"}` : `flex ${compact ? "gap-3" : "gap-4"}`}
       style={columns ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined}
     >
-      {items.map((item, i) => (
-        <div key={i} className="flex flex-col">
-          <span className="text-xl font-semibold text-foreground">
-            {item.value}
-            {item.unit && <span className="ml-0.5 text-sm font-normal text-muted">{item.unit}</span>}
-          </span>
-          <span className="text-[11px] text-muted">{item.caption}</span>
-        </div>
-      ))}
+      {items.map((item, i) => {
+        const stat = (
+          <div className="flex flex-col">
+            <span className="text-xl font-semibold text-foreground">
+              {item.value}
+              {item.unit && <span className="ml-0.5 text-sm font-normal text-muted">{item.unit}</span>}
+            </span>
+            <span className="text-[11px] text-muted">{item.caption}</span>
+          </div>
+        );
+        // Start-aligned so the hover area, and the tooltip's centering, is
+        // the stat itself rather than its whole grid cell.
+        return item.tooltip ? (
+          <Tooltip key={i} label={item.tooltip} className="self-start justify-self-start">
+            {stat}
+          </Tooltip>
+        ) : (
+          <div key={i}>{stat}</div>
+        );
+      })}
     </div>
   );
 }

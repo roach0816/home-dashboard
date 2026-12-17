@@ -8,7 +8,7 @@ import { LEGACY_MLB_STATS_ID_TO_ESPN_ID } from "./sportsLeagues";
 type WidgetSecrets = Record<string, Record<string, string>>;
 type StoredData = DashboardData & { widgetSecrets: WidgetSecrets };
 
-const DATA_DIR = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
+export const DATA_DIR = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
 const DATA_FILE = path.join(DATA_DIR, "dashboard.json");
 
 const seedData: StoredData = {

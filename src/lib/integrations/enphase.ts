@@ -2,6 +2,7 @@ import "server-only";
 import type { EnphaseConfig } from "@/lib/types";
 import { integrationFetch } from "@/lib/insecureFetch";
 import { assertOk } from "./util";
+import { recordAndComparePrevious, type EnphasePrevious } from "./enphaseHistory";
 
 export type EnphaseData = {
   currentWatts: number;
@@ -9,6 +10,8 @@ export type EnphaseData = {
   /** Undefined when the Envoy doesn't report it (e.g. older firmware without /api/v1/production). */
   lastSevenDaysWattHours?: number;
   lifetimeWattHours?: number;
+  /** The same stats one period back (yesterday, or the previous 7 days), from the server's own history of readings. */
+  previous?: EnphasePrevious;
 };
 
 type ProductionEntry = {
@@ -30,6 +33,21 @@ type V1Production = {
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
+/** The Envoy's current readings, plus the same stats one period back. */
+export async function fetchEnphaseData(
+  widgetId: string,
+  config: EnphaseConfig,
+  secrets: Record<string, string>,
+): Promise<EnphaseData> {
+  const data = await readEnvoy(config, secrets);
+  const previous = await recordAndComparePrevious(widgetId, {
+    currentWatts: data.currentWatts,
+    todayWattHours: data.todayWattHours,
+    lastSevenDaysWattHours: data.lastSevenDaysWattHours,
+  });
+  return { ...data, previous };
+}
+
 /**
  * Where the numbers come from depends on the Envoy's hardware:
  *
@@ -47,10 +65,7 @@ const num = (v: unknown): number | undefined => (typeof v === "number" && Number
  * The inverters entry is the last resort for "now" if /api/v1/production
  * isn't available.
  */
-export async function fetchEnphaseData(
-  config: EnphaseConfig,
-  secrets: Record<string, string>,
-): Promise<EnphaseData> {
+async function readEnvoy(config: EnphaseConfig, secrets: Record<string, string>): Promise<EnphaseData> {
   const token = secrets.token;
   if (!token) throw new Error("Envoy access token not configured.");
 

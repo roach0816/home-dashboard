@@ -65,7 +65,7 @@ export async function fetchWidgetData(widget: Widget, secrets: Record<string, st
     case "uptime-kuma":
       return fetchUptimeKumaData(widget.config, secrets);
     case "enphase":
-      return fetchEnphaseData(widget.config, secrets);
+      return fetchEnphaseData(widget.id, widget.config, secrets);
     case "speedtest":
       throw new Error("The speed test runs in your browser, not on the server.");
     case "nextcloud":
